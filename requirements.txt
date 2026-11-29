@@ -3,6 +3,8 @@ fastapi
 uvicorn[standard]
 pydantic
 pandas
+plotly
+fpdf2
 python-dotenv
 pytest
 httpx

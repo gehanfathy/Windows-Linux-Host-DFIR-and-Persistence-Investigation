@@ -12,6 +12,14 @@ status="unverified" that require analyst review — never a final verdict):
                     downloading content (cron persistence).
     LINUX-PERS-002  Authorized SSH key configured for root
                     (SSH-key persistence on a privileged account).
+    LINUX-PERS-003  SUID/SGID binary located in a user-writable location
+                    (privilege-escalation persistence).
+    LINUX-PERS-004  Entries present in /etc/ld.so.preload (dynamic linker
+                    hijacking — classic rootkit persistence).
+    LINUX-PERS-005  Shell startup profile downloading or executing remote
+                    content (logon-script persistence).
+    LINUX-USER-001  Local account with UID 0 other than root
+                    (hidden superuser account).
 
 Usage:
     from detection.linux import rules
@@ -321,6 +329,178 @@ def _detect_root_authorized_keys(events: list[dict], emitter: _Emitter) -> None:
 
 
 # ---------------------------------------------------------------------------
+# rule 5: LINUX-PERS-003 SUID/SGID binary in a user-writable location
+# ---------------------------------------------------------------------------
+
+SUID_HIGH_RISK_PATH_MARKERS = ("/home/", "/root/", "/tmp/", "/var/tmp/",
+                               "/dev/shm/", "/mnt/", "/media/")
+
+
+def _detect_suspicious_suid_files(events: list[dict], emitter: _Emitter) -> None:
+    for event in events:
+        if event.get("event_type") != "suid_file":
+            continue
+        metadata = event.get("metadata") or {}
+        path = str(metadata.get("path") or "")
+        lowered = path.lower()
+        if not any(marker in lowered for marker in SUID_HIGH_RISK_PATH_MARKERS):
+            continue
+        mode = str(metadata.get("mode") or "suid")
+        owner = str(metadata.get("owner") or "unknown")
+        emitter.add_finding(
+            case_id=event["case_id"],
+            host_id=event["host_id"],
+            title="SUID/SGID binary located in a user-writable location",
+            description=(
+                f"A {mode.upper()} binary '{path}' (owner {owner}) was found "
+                f"outside the standard system binary directories. SUID "
+                f"binaries in user-writable locations grant root privileges "
+                f"to whoever can replace or influence them — a classic "
+                f"privilege-escalation persistence pattern (MITRE "
+                f"T1548.001). Requires analyst review."),
+            severity="high",
+            rule_id="LINUX-PERS-003",
+            evidence_reference=event["evidence_reference"],
+            mitre_technique="T1548.001",
+        )
+        emitter.add_ioc(
+            case_id=event["case_id"],
+            host_id=event["host_id"],
+            ioc_type="file_path",
+            value=path,
+            source=event["source"],
+            evidence_reference=event["evidence_reference"],
+            confidence="high",
+        )
+
+
+# ---------------------------------------------------------------------------
+# rule 6: LINUX-PERS-004 ld.so.preload entries present
+# ---------------------------------------------------------------------------
+
+def _detect_ld_preload_entries(events: list[dict], emitter: _Emitter) -> None:
+    for event in events:
+        if event.get("event_type") != "ld_preload_entry":
+            continue
+        metadata = event.get("metadata") or {}
+        library = str(metadata.get("library") or "")
+        preload_file = str(metadata.get("preload_file") or "/etc/ld.so.preload")
+        emitter.add_finding(
+            case_id=event["case_id"],
+            host_id=event["host_id"],
+            title="Shared library preloaded into every executable",
+            description=(
+                f"The file {preload_file} contains the entry '{library}'. "
+                f"Libraries listed there are loaded into EVERY "
+                f"dynamically-linked binary on the host, which is the "
+                f"standard dynamic-linker hijacking technique used by "
+                f"rootkits to hide processes and files (MITRE "
+                f"T1574.006). A non-empty ld.so.preload on a lab host is "
+                f"rare and must be verified. Requires analyst review."),
+            severity="high",
+            rule_id="LINUX-PERS-004",
+            evidence_reference=event["evidence_reference"],
+            mitre_technique="T1574.006",
+        )
+        if library:
+            emitter.add_ioc(
+                case_id=event["case_id"],
+                host_id=event["host_id"],
+                ioc_type="file_path",
+                value=library,
+                source=event["source"],
+                evidence_reference=event["evidence_reference"],
+                confidence="medium",
+            )
+
+
+# ---------------------------------------------------------------------------
+# rule 7: LINUX-PERS-005 shell profile downloads/executes remote content
+# ---------------------------------------------------------------------------
+
+PROFILE_MARKERS = ("wget ", "wget\t", "curl ", "curl\t", "base64 ",
+                   "base64\t", "nc -", "bash -i", "python -c import socket")
+
+
+def _detect_suspicious_shell_profiles(events: list[dict], emitter: _Emitter) -> None:
+    for event in events:
+        if event.get("event_type") != "shell_profile_entry":
+            continue
+        message = str(event.get("message") or "")
+        lowered = message.lower()
+        if not any(marker in lowered for marker in PROFILE_MARKERS):
+            continue
+        profile_file = str((event.get("metadata") or {}).get("profile_file") or "")
+        emitter.add_finding(
+            case_id=event["case_id"],
+            host_id=event["host_id"],
+            title="Shell startup profile downloads or executes remote content",
+            description=(
+                f"Shell startup file {profile_file or '(unknown file)'} "
+                f"contains the line '{message[:120]}'. Shell profiles "
+                f"execute on every interactive login, so a command that "
+                f"fetches or pipes remote content is a logon-script "
+                f"persistence pattern (MITRE T1037). Requires analyst "
+                f"review."),
+            severity="high",
+            rule_id="LINUX-PERS-005",
+            evidence_reference=event["evidence_reference"],
+            mitre_technique="T1037",
+        )
+        if profile_file:
+            emitter.add_ioc(
+                case_id=event["case_id"],
+                host_id=event["host_id"],
+                ioc_type="file_path",
+                value=profile_file,
+                source=event["source"],
+                evidence_reference=event["evidence_reference"],
+                confidence="medium",
+            )
+
+
+# ---------------------------------------------------------------------------
+# rule 8: LINUX-USER-001 local account with UID 0 other than root
+# ---------------------------------------------------------------------------
+
+def _detect_extra_uid_zero_accounts(events: list[dict], emitter: _Emitter) -> None:
+    for event in events:
+        if event.get("event_type") != "local_user_account":
+            continue
+        metadata = event.get("metadata") or {}
+        username = str(metadata.get("username") or "")
+        uid = str(metadata.get("uid") or "")
+        if uid != "0" or username == "root" or not username:
+            continue
+        shell = str(metadata.get("shell") or "")
+        emitter.add_finding(
+            case_id=event["case_id"],
+            host_id=event["host_id"],
+            title="Additional account with UID 0 (hidden superuser)",
+            description=(
+                f"Local account '{username}' (shell: {shell or 'unknown'}) "
+                f"is configured with UID 0. Every UID 0 account is fully "
+                f"equivalent to root, and attackers routinely clone this "
+                f"way to keep superuser access that bypasses root "
+                f"monitoring (MITRE T1078.003). Requires urgent analyst "
+                f"review."),
+            severity="high",
+            rule_id="LINUX-USER-001",
+            evidence_reference=event["evidence_reference"],
+            mitre_technique="T1078.003",
+        )
+        emitter.add_ioc(
+            case_id=event["case_id"],
+            host_id=event["host_id"],
+            ioc_type="username",
+            value=username,
+            source=event["source"],
+            evidence_reference=event["evidence_reference"],
+            confidence="high",
+        )
+
+
+# ---------------------------------------------------------------------------
 # public entry point
 # ---------------------------------------------------------------------------
 
@@ -346,4 +526,8 @@ def run_detection(events: list[dict], case_id: str | None = None
     _detect_success_after_failures(normalized_events, emitter)
     _detect_suspicious_cron_jobs(normalized_events, emitter)
     _detect_root_authorized_keys(normalized_events, emitter)
+    _detect_suspicious_suid_files(normalized_events, emitter)
+    _detect_ld_preload_entries(normalized_events, emitter)
+    _detect_suspicious_shell_profiles(normalized_events, emitter)
+    _detect_extra_uid_zero_accounts(normalized_events, emitter)
     return emitter.findings, emitter.iocs

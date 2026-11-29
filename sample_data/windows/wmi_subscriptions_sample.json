@@ -1,0 +1,14 @@
+{
+  "collection_type": "windows_wmi_subscriptions",
+  "host_id": "WIN-LAB-01",
+  "collected_at": "2026-11-05T10:00:00Z",
+  "items": [
+    {
+      "filter_name": "UpdaterFilter",
+      "filter_query": "SELECT * FROM __InstanceModificationEvent WITHIN 60 WHERE TargetInstance ISA 'Win32_PerfFormattedData_PerfOS_System'",
+      "consumer_name": "UpdateHelperConsumer",
+      "consumer_type": "CommandLineEventConsumer",
+      "consumer_command": "C:\\Users\\Public\\updater.exe -s"
+    }
+  ]
+}

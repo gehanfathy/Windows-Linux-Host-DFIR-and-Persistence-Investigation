@@ -1,0 +1,60 @@
+{
+  "collection_type": "windows_local_users",
+  "host_id": "WIN-LAB-01",
+  "collected_at": "2026-11-05T10:00:00Z",
+  "items": [
+    {
+      "kind": "user",
+      "name": "Administrator",
+      "full_name": "",
+      "sid": "S-1-5-21-1004336348-117609710-683093251-500",
+      "disabled": false,
+      "local_account": true
+    },
+    {
+      "kind": "user",
+      "name": "Guest",
+      "full_name": "",
+      "sid": "S-1-5-21-1004336348-117609710-683093251-501",
+      "disabled": true,
+      "local_account": true
+    },
+    {
+      "kind": "user",
+      "name": "helpdesk",
+      "full_name": "Helpdesk Account",
+      "sid": "S-1-5-21-1004336348-117609710-683093251-1010",
+      "disabled": false,
+      "local_account": true
+    },
+    {
+      "kind": "user",
+      "name": "svc_update",
+      "full_name": "Service Update",
+      "sid": "S-1-5-21-1004336348-117609710-683093251-1019",
+      "disabled": false,
+      "local_account": true
+    },
+    {
+      "kind": "admin_member",
+      "member": "WIN-LAB-01\\Administrator",
+      "group": "Administrators",
+      "sid": "S-1-5-21-1004336348-117609710-683093251-500",
+      "source_type": "User"
+    },
+    {
+      "kind": "admin_member",
+      "member": "WIN-LAB-01\\helpdesk",
+      "group": "Administrators",
+      "sid": "S-1-5-21-1004336348-117609710-683093251-1010",
+      "source_type": "User"
+    },
+    {
+      "kind": "admin_member",
+      "member": "WIN-LAB-01\\svc_update",
+      "group": "Administrators",
+      "sid": "S-1-5-21-1004336348-117609710-683093251-1019",
+      "source_type": "User"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "source_name": "ld preload",
+  "collection_type": "linux_ld_preload",
+  "host_id": "LINUX-LAB-01",
+  "collected_at": "2026-11-04T10:30:00Z",
+  "status": "collected",
+  "sources": [
+    "/etc/ld.so.preload"
+  ],
+  "record_count": 1,
+  "records": [
+    {
+      "line_no": 1,
+      "source": "/etc/ld.so.preload",
+      "message": "/usr/local/lib/libsystemmon.so"
+    }
+  ]
+}

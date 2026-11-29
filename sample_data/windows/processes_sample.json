@@ -1,0 +1,28 @@
+{
+  "collection_type": "windows_processes",
+  "host_id": "WIN-LAB-01",
+  "collected_at": "2026-11-05T10:00:00Z",
+  "items": [
+    {
+      "pid": 4132,
+      "ppid": 2812,
+      "name": "svchost32.exe",
+      "executable_path": "C:\\Windows\\Temp\\svchost32.exe",
+      "command_line": "\"C:\\Windows\\Temp\\svchost32.exe\" -b --keep-alive"
+    },
+    {
+      "pid": 4880,
+      "ppid": 2812,
+      "name": "systray.exe",
+      "executable_path": "C:\\Users\\helpdesk\\AppData\\Roaming\\systray.exe",
+      "command_line": "\"C:\\Users\\helpdesk\\AppData\\Roaming\\systray.exe\" /silent"
+    },
+    {
+      "pid": 2812,
+      "ppid": 904,
+      "name": "explorer.exe",
+      "executable_path": "C:\\Windows\\explorer.exe",
+      "command_line": "C:\\Windows\\explorer.exe"
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "source_name": "local users",
+  "collection_type": "linux_local_users",
+  "host_id": "LINUX-LAB-01",
+  "collected_at": "2026-11-04T10:30:00Z",
+  "status": "collected",
+  "sources": [
+    "/etc/group",
+    "/etc/passwd"
+  ],
+  "record_count": 4,
+  "records": [
+    {
+      "line_no": 1,
+      "source": "/etc/passwd",
+      "message": "root:x:0:0:root:/root:/bin/bash"
+    },
+    {
+      "line_no": 27,
+      "source": "/etc/passwd",
+      "message": "student:x:1000:1000:Lab Student:/home/student:/bin/bash"
+    },
+    {
+      "line_no": 33,
+      "source": "/etc/passwd",
+      "message": "toor:x:0:0:backup operator:/root:/bin/sh"
+    },
+    {
+      "line_no": 5,
+      "source": "/etc/group",
+      "message": "sudo:x:27:student"
+    }
+  ]
+}

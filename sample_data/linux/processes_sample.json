@@ -1,0 +1,39 @@
+{
+  "source_name": "processes",
+  "collection_type": "linux_processes",
+  "host_id": "LINUX-LAB-01",
+  "collected_at": "2026-11-04T10:30:00Z",
+  "status": "collected",
+  "sources": [
+    "/proc/1180/cmdline",
+    "/proc/1245/cmdline",
+    "/proc/2077/cmdline"
+  ],
+  "record_count": 3,
+  "records": [
+    {
+      "line_no": 1,
+      "source": "/proc/1180/cmdline",
+      "message": "/usr/sbin/sshd -D",
+      "pid": "1180",
+      "ppid": "1",
+      "user": "0"
+    },
+    {
+      "line_no": 1,
+      "source": "/proc/1245/cmdline",
+      "message": "/usr/sbin/cron -f",
+      "pid": "1245",
+      "ppid": "1",
+      "user": "0"
+    },
+    {
+      "line_no": 1,
+      "source": "/proc/2077/cmdline",
+      "message": "bash",
+      "pid": "2077",
+      "ppid": "1180",
+      "user": "1000"
+    }
+  ]
+}

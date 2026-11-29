@@ -1,0 +1,22 @@
+{
+  "collection_type": "windows_prefetch",
+  "host_id": "WIN-LAB-01",
+  "collected_at": "2026-11-05T10:00:00Z",
+  "items": [
+    {
+      "name": "SVCHOST32.EXE.pf",
+      "full_path": "C:\\Windows\\Prefetch\\SVCHOST32.EXE.pf",
+      "last_write": "2026-11-05T10:00:00Z"
+    },
+    {
+      "name": "UPDATER.EXE.pf",
+      "full_path": "C:\\Windows\\Prefetch\\UPDATER.EXE.pf",
+      "last_write": "2026-11-05T10:00:00Z"
+    },
+    {
+      "name": "NOTEPAD.EXE.pf",
+      "full_path": "C:\\Windows\\Prefetch\\NOTEPAD.EXE.pf",
+      "last_write": "2026-11-05T10:00:00Z"
+    }
+  ]
+}

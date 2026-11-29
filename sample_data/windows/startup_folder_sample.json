@@ -1,0 +1,21 @@
+{
+  "collection_type": "windows_startup_folder",
+  "host_id": "WIN-LAB-01",
+  "collected_at": "2026-11-05T10:00:00Z",
+  "items": [
+    {
+      "user": "helpdesk",
+      "folder": "C:\\Users\\helpdesk\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup",
+      "name": "SystemHealthTray.lnk",
+      "full_path": "C:\\Users\\helpdesk\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\SystemHealthTray.lnk",
+      "last_write": "2026-11-05T10:00:00Z"
+    },
+    {
+      "user": "AllUsers",
+      "folder": "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Startup",
+      "name": "MachineTeamsUpdate.lnk",
+      "full_path": "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\MachineTeamsUpdate.lnk",
+      "last_write": "2026-11-05T10:00:00Z"
+    }
+  ]
+}

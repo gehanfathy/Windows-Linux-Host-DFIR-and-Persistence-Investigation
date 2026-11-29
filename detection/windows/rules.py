@@ -11,6 +11,9 @@ status="unverified" that require analyst review — never a final verdict):
     WIN-PERS-001  Scheduled task executing from a user-writable path.
     WIN-PERS-002  Registry Run key pointing to a user-writable path.
     WIN-PERS-003  Windows service binary located in a user-writable path.
+    WIN-PERS-004  Startup folder entry pointing to a user-writable path.
+    WIN-PERS-005  WMI event subscription (filter -> event consumer binding).
+    WIN-EXEC-001  Running process executing from a user-writable path.
 
 Usage:
     from detection.windows import rules
@@ -382,6 +385,131 @@ def _detect_suspicious_services(events: list[dict], emitter: _Emitter) -> None:
 
 
 # ---------------------------------------------------------------------------
+# rule 6: WIN-PERS-004 startup folder entry from user-writable path
+# ---------------------------------------------------------------------------
+
+def _detect_suspicious_startup_entries(events: list[dict], emitter: _Emitter) -> None:
+    for event in events:
+        if event.get("event_type") != "startup_folder_entry":
+            continue
+        metadata = event.get("metadata") or {}
+        full_path = str(metadata.get("full_path") or "")
+        name = str(metadata.get("name") or "")
+        target = full_path or name
+        if not _is_suspicious_path(target):
+            continue
+        user = str(metadata.get("user") or "unknown")
+        emitter.add_finding(
+            case_id=event["case_id"],
+            host_id=event["host_id"],
+            title="Startup folder entry points to a user-writable path",
+            description=(
+                f"Startup folder entry '{name}' for user '{user}' resolves "
+                f"to '{full_path}'. Startup folder items execute at every "
+                f"logon, and a target in a user-writable location is a "
+                f"known autostart persistence pattern (MITRE T1547.007). "
+                f"Requires analyst review."),
+            severity="high",
+            rule_id="WIN-PERS-004",
+            evidence_reference=event["evidence_reference"],
+            mitre_technique="T1547.007",
+        )
+        emitter.add_ioc(
+            case_id=event["case_id"],
+            host_id=event["host_id"],
+            ioc_type="file_path",
+            value=full_path or name,
+            source=event["source"],
+            evidence_reference=event["evidence_reference"],
+            confidence="medium",
+        )
+
+
+# ---------------------------------------------------------------------------
+# rule 7: WIN-PERS-005 WMI event subscription (filter -> consumer)
+# ---------------------------------------------------------------------------
+
+def _detect_wmi_subscriptions(events: list[dict], emitter: _Emitter) -> None:
+    for event in events:
+        if event.get("event_type") != "wmi_subscription":
+            continue
+        metadata = event.get("metadata") or {}
+        filter_name = str(metadata.get("filter_name") or "")
+        consumer_name = str(metadata.get("consumer_name") or "")
+        consumer_command = str(metadata.get("consumer_command") or "")
+        consumer_type = str(metadata.get("consumer_type") or "")
+        emitter.add_finding(
+            case_id=event["case_id"],
+            host_id=event["host_id"],
+            title="WMI event subscription bound to an event consumer",
+            description=(
+                f"A WMI filter '{filter_name}' is bound to consumer "
+                f"'{consumer_name}' ({consumer_type or 'unknown type'}) "
+                f"executing '{consumer_command or '(no command)'}'. "
+                f"Filter-to-consumer bindings execute arbitrary commands "
+                f"when the filter's query matches, making them a stealthy "
+                f"persistence mechanism (MITRE T1546.005). Requires "
+                f"analyst review."),
+            severity="high",
+            rule_id="WIN-PERS-005",
+            evidence_reference=event["evidence_reference"],
+            mitre_technique="T1546.005",
+        )
+        if consumer_command:
+            emitter.add_ioc(
+                case_id=event["case_id"],
+                host_id=event["host_id"],
+                ioc_type="file_path",
+                value=consumer_command,
+                source=event["source"],
+                evidence_reference=event["evidence_reference"],
+                confidence="medium",
+            )
+
+
+# ---------------------------------------------------------------------------
+# rule 8: WIN-EXEC-001 running process from a user-writable path
+# ---------------------------------------------------------------------------
+
+def _detect_suspicious_processes(events: list[dict], emitter: _Emitter) -> None:
+    for event in events:
+        if event.get("event_type") != "process_running":
+            continue
+        metadata = event.get("metadata") or {}
+        executable_path = str(metadata.get("executable_path") or "")
+        if not executable_path or not _is_suspicious_path(executable_path):
+            continue
+        name = str(metadata.get("name") or "")
+        pid = str(metadata.get("pid") or "?")
+        ppid = str(metadata.get("ppid") or "?")
+        emitter.add_finding(
+            case_id=event["case_id"],
+            host_id=event["host_id"],
+            title="Running process executes from a user-writable path",
+            description=(
+                f"Process '{name}' (PID {pid}, PPID {ppid}) is executing "
+                f"from '{executable_path}'. Legitimate system processes do "
+                f"not run from user-writable locations; this is a common "
+                f"masquerading pattern where malware copies itself under a "
+                f"trusted-looking name (MITRE T1036). Requires analyst "
+                f"review."),
+            severity="medium",
+            rule_id="WIN-EXEC-001",
+            evidence_reference=event["evidence_reference"],
+            mitre_technique="T1036",
+        )
+        emitter.add_ioc(
+            case_id=event["case_id"],
+            host_id=event["host_id"],
+            ioc_type="file_path",
+            value=executable_path,
+            source=event["source"],
+            evidence_reference=event["evidence_reference"],
+            confidence="high",
+        )
+
+
+# ---------------------------------------------------------------------------
 # public entry point
 # ---------------------------------------------------------------------------
 
@@ -408,4 +536,7 @@ def run_detection(events: list[dict], case_id: str | None = None
     _detect_suspicious_tasks(normalized_events, emitter)
     _detect_suspicious_run_keys(normalized_events, emitter)
     _detect_suspicious_services(normalized_events, emitter)
+    _detect_suspicious_startup_entries(normalized_events, emitter)
+    _detect_wmi_subscriptions(normalized_events, emitter)
+    _detect_suspicious_processes(normalized_events, emitter)
     return emitter.findings, emitter.iocs

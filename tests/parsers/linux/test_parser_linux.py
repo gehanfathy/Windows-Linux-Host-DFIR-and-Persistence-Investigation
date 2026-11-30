@@ -26,6 +26,9 @@ ALLOWED_EVENT_TYPES = {
     "cron_modified", "ssh_key_modified", "audit_log_cleared",
     "session_opened", "sudo_command", "auth_event", "system_log",
     "service_metadata", "ssh_config_event",
+    # artifact-layer snapshot event types (host state, not time-ordered logs)
+    "process_running", "suid_file", "ld_preload_entry",
+    "local_user_account", "group_membership", "shell_profile_entry",
 }
 
 
@@ -36,8 +39,10 @@ def parsed():
 
 def test_sample_directory_produces_all_events(parsed):
     events, warnings = parsed
-    # 12 auth + 6 syslog + 4 cron + 4 systemd + 4 ssh = 30
-    assert len(events) == 30
+    # Log sources:  12 auth + 6 syslog + 4 cron + 4 systemd + 4 ssh = 30
+    # Artifacts:    3 processes + 3 suid + 1 ld_preload + 3 local users
+    #               + 1 group membership + 4 shell profiles       = 15
+    assert len(events) == 45
     # Only one expected skip: the /etc/crontab header comment line.
     assert len(warnings) == 1
     assert "cron comment" in warnings[0]
@@ -64,7 +69,7 @@ def test_event_ids_are_sequential_and_unique(parsed):
     ids = [event["event_id"] for event in events]
     assert len(set(ids)) == len(ids)
     assert ids[0] == "evt-lin-000001"
-    assert ids[-1] == "evt-lin-000030"
+    assert ids[-1] == "evt-lin-000045"
 
 
 def test_event_type_mapping(parsed):

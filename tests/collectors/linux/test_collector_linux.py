@@ -81,6 +81,8 @@ def test_full_run_survives_all_sources_missing(tmp_path: Path) -> None:
     assert summary["collected_at"].endswith("Z")
     assert set(summary["sources"]) == {
         "auth_log", "syslog", "cron", "systemd_services", "ssh_metadata",
+        "processes", "suid_files", "ld_preload", "local_users",
+        "shell_profiles",
     }
 
 
@@ -127,7 +129,7 @@ def test_every_record_has_source_and_line_number(tmp_path: Path) -> None:
 
 def test_shipped_samples_all_records_have_source_and_line() -> None:
     sample_files = sorted(SAMPLE_DIR.glob("*_sample.json"))
-    assert len(sample_files) == 5
+    assert len(sample_files) == 10
     for path in sample_files:
         data = json.loads(path.read_text(encoding="utf-8"))
         assert data["host_id"], path.name

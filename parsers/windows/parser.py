@@ -9,6 +9,14 @@ sanitized samples under sample_data/windows/):
     services.json           (collection_type: windows_services)
     registry_runkeys.json   (collection_type: windows_registry_runkeys)
 
+Artifact-layer snapshot files (host state, not time-ordered logs):
+
+    processes_sample.json        (collection_type: windows_processes)
+    wmi_subscriptions_sample.json (collection_type: windows_wmi_subscriptions)
+    startup_folder_sample.json   (collection_type: windows_startup_folder)
+    prefetch_sample.json         (collection_type: windows_prefetch)
+    local_users_sample.json      (collection_type: windows_local_users)
+
 Output: a JSONL file where every line is a validated NormalizedEvent dict
 matching docs/DATA_CONTRACT.md.
 
@@ -64,6 +72,13 @@ RUNKEY_TYPES = {
 # metadata but no event data, so there is nothing to normalize yet.
 METADATA_ONLY_TYPES = {"windows_powershell_event", "windows_sysmon_event"}
 
+# Artifact sources (host state snapshots, added for the artifact layer).
+STARTUP_TYPES = {"windows_startup_folder"}
+PROCESS_TYPES = {"windows_processes"}
+WMI_TYPES = {"windows_wmi_subscriptions"}
+PREFETCH_TYPES = {"windows_prefetch"}
+LOCAL_USER_TYPES = {"windows_local_users"}
+
 # Windows Security event IDs -> (normalized event_type, default severity)
 SUPPORTED_SECURITY_EVENT_IDS = {
     4624: ("successful_login", "low"),
@@ -81,6 +96,11 @@ _NAME_HINTS = (
     ("service", 2),
     ("registry", 3),
     ("runkey", 3),
+    ("local_users", 4),
+    ("prefetch", 5),
+    ("processes", 6),
+    ("startup", 7),
+    ("wmi", 8),
 )
 
 
@@ -302,6 +322,170 @@ def _runkey_item_to_event(item: dict, case_id: str, host_id: str, event_id: str)
     })
 
 
+def _startup_item_to_event(item: dict, case_id: str, host_id: str, event_id: str) -> dict:
+    name = str(item.get("name") or "").strip()
+    if not name:
+        raise ValueError("startup folder entry without file name")
+    full_path = str(item.get("full_path") or "")
+    return _validate_event({
+        "event_id": event_id,
+        "case_id": case_id,
+        "host_id": host_id,
+        "platform": "windows",
+        "event_type": "startup_folder_entry",
+        "timestamp": item.get("collected_at") or item.get("timestamp"),
+        "severity": "medium",
+        "source": "Startup Folder",
+        "evidence_reference": f"Startup\\{name}",
+        "message": f"Startup folder entry '{name}' (user: "
+                   f"{item.get('user') or 'unknown'}) -> {full_path or '(no path)'}",
+        "metadata": {
+            "name": name,
+            "user": item.get("user") or "",
+            "folder": item.get("folder") or "",
+            "full_path": full_path,
+            "last_write": item.get("last_write") or "",
+        },
+    })
+
+
+def _process_item_to_event(item: dict, case_id: str, host_id: str, event_id: str) -> dict:
+    name = str(item.get("name") or "").strip()
+    pid = str(item.get("pid") or "").strip()
+    if not (name and pid):
+        raise ValueError("process record missing name or pid")
+    executable_path = str(item.get("executable_path") or "")
+    command_line = str(item.get("command_line") or "")
+    return _validate_event({
+        "event_id": event_id,
+        "case_id": case_id,
+        "host_id": host_id,
+        "platform": "windows",
+        "event_type": "process_running",
+        "timestamp": item.get("collected_at") or item.get("timestamp"),
+        "severity": "low",
+        "source": "Processes",
+        "evidence_reference": f"Processes\\{pid}-{name}",
+        "message": f"Process '{name}' (PID {pid}, PPID {item.get('ppid') or '?'})"
+                   f" -> {executable_path or '(no path)'}",
+        "metadata": {
+            "pid": pid,
+            "ppid": str(item.get("ppid") or ""),
+            "name": name,
+            "executable_path": executable_path,
+            "command_line": command_line,
+        },
+    })
+
+
+def _wmi_item_to_event(item: dict, case_id: str, host_id: str, event_id: str) -> dict:
+    filter_name = str(item.get("filter_name") or "").strip()
+    consumer_name = str(item.get("consumer_name") or "").strip()
+    if not (filter_name and consumer_name):
+        raise ValueError("WMI subscription missing filter or consumer name")
+    consumer_command = str(item.get("consumer_command") or "")
+    return _validate_event({
+        "event_id": event_id,
+        "case_id": case_id,
+        "host_id": host_id,
+        "platform": "windows",
+        "event_type": "wmi_subscription",
+        "timestamp": item.get("collected_at") or item.get("timestamp"),
+        "severity": "high",
+        "source": "WMI Subscriptions",
+        "evidence_reference": f"WMI\\{filter_name}->{consumer_name}",
+        "message": f"WMI subscription: filter '{filter_name}' bound to consumer "
+                   f"'{consumer_name}' ({item.get('consumer_type') or 'unknown type'})"
+                   f" -> {consumer_command or '(no command)'}",
+        "metadata": {
+            "filter_name": filter_name,
+            "filter_query": item.get("filter_query") or "",
+            "consumer_name": consumer_name,
+            "consumer_type": item.get("consumer_type") or "",
+            "consumer_command": consumer_command,
+        },
+    })
+
+
+def _prefetch_item_to_event(item: dict, case_id: str, host_id: str, event_id: str) -> dict:
+    name = str(item.get("name") or "").strip()
+    if not name:
+        raise ValueError("prefetch entry without name")
+    return _validate_event({
+        "event_id": event_id,
+        "case_id": case_id,
+        "host_id": host_id,
+        "platform": "windows",
+        "event_type": "prefetch_entry",
+        "timestamp": item.get("collected_at") or item.get("timestamp"),
+        "severity": "low",
+        "source": "Prefetch",
+        "evidence_reference": f"Prefetch\\{name}",
+        "message": f"Prefetch trace '{name}' (run count: "
+                   f"{item.get('run_count') or 'unknown'})",
+        "metadata": {
+            "name": name,
+            "full_path": item.get("full_path") or "",
+            "last_write": item.get("last_write") or "",
+            "run_count": str(item.get("run_count") or ""),
+        },
+    })
+
+
+def _local_user_item_to_event(item: dict, case_id: str, host_id: str,
+                              event_id: str) -> dict:
+    # One file carries two artifact kinds; the "kind" field discriminates:
+    #   {"kind": "user", ...}         -> local_user_account
+    #   {"kind": "admin_member", ...} -> admin_group_member
+    kind = str(item.get("kind") or "user")
+    if kind == "admin_member":
+        member = str(item.get("member") or "").strip()
+        if not member:
+            raise ValueError("admin group member without member name")
+        group = str(item.get("group") or "Administrators")
+        return _validate_event({
+            "event_id": event_id,
+            "case_id": case_id,
+            "host_id": host_id,
+            "platform": "windows",
+            "event_type": "admin_group_member",
+            "timestamp": item.get("collected_at") or item.get("timestamp"),
+            "severity": "low",
+            "source": "Local Users",
+            "evidence_reference": f"Groups\\{group}:{member}",
+            "message": f"Local group '{group}' member: {member}",
+            "metadata": {
+                "member": member,
+                "group": group,
+                "sid": item.get("sid") or "",
+                "source_type": item.get("source_type") or "",
+            },
+        })
+    username = str(item.get("name") or item.get("username") or "").strip()
+    if not username:
+        raise ValueError("local user without name")
+    return _validate_event({
+        "event_id": event_id,
+        "case_id": case_id,
+        "host_id": host_id,
+        "platform": "windows",
+        "event_type": "local_user_account",
+        "timestamp": item.get("collected_at") or item.get("timestamp"),
+        "severity": "low",
+        "source": "Local Users",
+        "evidence_reference": f"Users\\{username}",
+        "message": f"Local user account '{username}' "
+                   f"({'disabled' if item.get('disabled') else 'enabled'})",
+        "metadata": {
+            "username": username,
+            "full_name": item.get("full_name") or "",
+            "sid": item.get("sid") or "",
+            "disabled": bool(item.get("disabled")),
+            "local_account": bool(item.get("local_account", True)),
+        },
+    })
+
+
 # ---------------------------------------------------------------------------
 # file / directory drivers
 # ---------------------------------------------------------------------------
@@ -368,6 +552,16 @@ def _normalize_record(location: str, ctype: str, raw: dict,
             event = _service_item_to_event(raw, case_id, host_id, f"evt-win-{counter:06d}")
         elif ctype in RUNKEY_TYPES:
             event = _runkey_item_to_event(raw, case_id, host_id, f"evt-win-{counter:06d}")
+        elif ctype in STARTUP_TYPES:
+            event = _startup_item_to_event(raw, case_id, host_id, f"evt-win-{counter:06d}")
+        elif ctype in PROCESS_TYPES:
+            event = _process_item_to_event(raw, case_id, host_id, f"evt-win-{counter:06d}")
+        elif ctype in WMI_TYPES:
+            event = _wmi_item_to_event(raw, case_id, host_id, f"evt-win-{counter:06d}")
+        elif ctype in PREFETCH_TYPES:
+            event = _prefetch_item_to_event(raw, case_id, host_id, f"evt-win-{counter:06d}")
+        elif ctype in LOCAL_USER_TYPES:
+            event = _local_user_item_to_event(raw, case_id, host_id, f"evt-win-{counter:06d}")
         elif ctype in METADATA_ONLY_TYPES:
             raise ValueError(
                 f"metadata-only record ({ctype}: no event data collected) - skipped"

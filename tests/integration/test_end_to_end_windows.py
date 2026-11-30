@@ -38,8 +38,9 @@ def test_windows_pipeline_end_to_end(client):
 
     findings, iocs = rules.run_detection(events, case_id="case-e2e-001")
     # WIN-AUTH-001 + 2x WIN-AUTH-002 (helpdesk & svc_update logons from the
-    # suspicious IP) + WIN-PERS-001/002/003
-    assert len(findings) == 6
+    # suspicious IP) + WIN-PERS-001/002/003 + WIN-PERS-004 (startup)
+    # + WIN-PERS-005 (WMI) + 2x WIN-EXEC-001 (suspicious processes)
+    assert len(findings) == 10
     assert len(iocs) >= 6
 
     # Push events

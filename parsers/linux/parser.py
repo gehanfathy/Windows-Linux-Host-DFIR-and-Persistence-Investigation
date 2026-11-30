@@ -11,6 +11,14 @@ written by the collector:
     systemd_services.json   (collection_type: linux_systemd_services)
     ssh_metadata.json       (collection_type: linux_ssh_metadata)
 
+Artifact-layer snapshot files (host state, not time-ordered logs):
+
+    processes_sample.json   (collection_type: linux_processes)
+    suid_files_sample.json  (collection_type: linux_suid_files)
+    ld_preload_sample.json  (collection_type: linux_ld_preload)
+    local_users_sample.json (collection_type: linux_local_users)
+    shell_profiles_sample.json (collection_type: linux_shell_profiles)
+
 Every collector file carries a "records" list; each record is
 {"line_no": int, "source": "<path>", "message": "<raw log line>"}.
 
@@ -66,6 +74,12 @@ SYSLOG_TYPES = {"linux_syslog", "linux_system_log"}
 CRON_TYPES = {"linux_cron"}
 SYSTEMD_TYPES = {"linux_systemd_services", "linux_systemd"}
 SSH_TYPES = {"linux_ssh_metadata", "linux_ssh"}
+# Artifact sources (host state snapshots, added for the artifact layer).
+PROCESS_TYPES = {"linux_processes"}
+SUID_TYPES = {"linux_suid_files"}
+LD_PRELOAD_TYPES = {"linux_ld_preload"}
+LOCAL_USER_TYPES = {"linux_local_users"}
+SHELL_PROFILE_TYPES = {"linux_shell_profiles"}
 
 # File-name hints used only for stable processing order; the actual
 # dispatch always relies on the "collection_type" field inside the data.
@@ -75,6 +89,11 @@ _NAME_HINTS = (
     ("cron", 2),
     ("systemd", 3),
     ("ssh", 4),
+    ("ld_preload", 5),
+    ("local_users", 6),
+    ("processes", 7),
+    ("shell_profiles", 8),
+    ("suid", 9),
 )
 
 # Friendly per-source "source" values on the normalized event.
@@ -564,6 +583,189 @@ def _ssh_record_to_event(record: dict, case_id: str, host_id: str,
 
 
 # ---------------------------------------------------------------------------
+# artifact-source normalization (host state snapshots)
+# ---------------------------------------------------------------------------
+
+def _process_record_to_event(record: dict, case_id: str, host_id: str,
+                             collected_at: Any, event_id: str) -> dict:
+    """Running process from /proc: structured keys + cmdline provenance."""
+    pid = str(record.get("pid") or "").strip()
+    if not pid:
+        raise ValueError("process record without pid")
+    source_path = str(record.get("source") or "/proc")
+    line_no = record.get("line_no")
+    cmd = str(record.get("cmd") or record.get("message") or "").strip()
+    return _validate_event({
+        "event_id": event_id,
+        "case_id": case_id,
+        "host_id": host_id,
+        "platform": "linux",
+        "event_type": "process_running",
+        "timestamp": _event_timestamp(str(record.get("message") or ""), collected_at),
+        "severity": "low",
+        "source": "processes",
+        "evidence_reference": f"{source_path}:line-{line_no}",
+        "message": f"Process PID {pid} (PPID {record.get('ppid') or '?'}, "
+                   f"user '{record.get('user') or 'unknown'}'): {cmd[:120]}",
+        "metadata": {
+            "pid": pid,
+            "ppid": str(record.get("ppid") or ""),
+            "user": record.get("user") or "",
+            "cmd": cmd,
+        },
+    })
+
+
+def _suid_record_to_event(record: dict, case_id: str, host_id: str,
+                          collected_at: Any, event_id: str) -> dict:
+    """SUID/SGID file artifact discovered by the collector's filesystem scan."""
+    path = str(record.get("path") or "").strip()
+    if not path:
+        raise ValueError("suid record without file path")
+    source_path = str(record.get("source") or path)
+    line_no = record.get("line_no")
+    mode = str(record.get("mode") or "suid")
+    owner = str(record.get("owner") or "unknown")
+    group = str(record.get("group") or "unknown")
+    return _validate_event({
+        "event_id": event_id,
+        "case_id": case_id,
+        "host_id": host_id,
+        "platform": "linux",
+        "event_type": "suid_file",
+        "timestamp": _event_timestamp(str(record.get("message") or ""), collected_at),
+        "severity": "medium",
+        "source": "suid_files",
+        "evidence_reference": f"{source_path}:line-{line_no}",
+        "message": f"{mode.upper()} file '{path}' (owner {owner}:{group})",
+        "metadata": {
+            "path": path,
+            "mode": mode,
+            "owner": owner,
+            "group": group,
+        },
+    })
+
+
+def _ld_preload_record_to_event(record: dict, case_id: str, host_id: str,
+                                collected_at: Any, event_id: str) -> dict:
+    """An entry in /etc/ld.so.preload — loaded into EVERY dynamically-linked
+    binary. A non-empty file is a classic rootkit persistence indicator."""
+    message = str(record.get("message") or "").strip()
+    if not message:
+        raise ValueError("empty ld.so.preload line")
+    source_path = str(record.get("source") or "/etc/ld.so.preload")
+    line_no = record.get("line_no")
+    return _validate_event({
+        "event_id": event_id,
+        "case_id": case_id,
+        "host_id": host_id,
+        "platform": "linux",
+        "event_type": "ld_preload_entry",
+        "timestamp": _event_timestamp(message, collected_at),
+        "severity": "high",
+        "source": "ld_preload",
+        "evidence_reference": f"{source_path}:line-{line_no}",
+        "message": f"ld.so.preload entry (loaded into every binary): {message}",
+        "metadata": {
+            "library": message,
+            "preload_file": source_path,
+        },
+    })
+
+
+def _local_user_record_to_event(record: dict, case_id: str, host_id: str,
+                                collected_at: Any, event_id: str) -> dict:
+    """/etc/passwd account or privileged-group membership artifact.
+
+    The collector writes both sources into one file; the record's source
+    path discriminates: "/etc/passwd" -> account, "/etc/group" -> membership.
+    """
+    source_path = str(record.get("source") or "")
+    line_no = record.get("line_no")
+    message = str(record.get("message") or "").strip()
+    timestamp = _event_timestamp(message, collected_at)
+
+    if source_path.endswith("/group"):
+        fields = message.split(":")
+        if len(fields) < 3:
+            raise ValueError(f"unrecognized group line: {message[:60]}")
+        group, gid = fields[0], fields[2]
+        members = [m for m in fields[3].split(",") if m] if len(fields) > 3 else []
+        return _validate_event({
+            "event_id": event_id,
+            "case_id": case_id,
+            "host_id": host_id,
+            "platform": "linux",
+            "event_type": "group_membership",
+            "timestamp": timestamp,
+            "severity": "low",
+            "source": "local_users",
+            "evidence_reference": f"{source_path}:line-{line_no}",
+            "message": f"Privileged group '{group}' (gid {gid}) members: "
+                       f"{', '.join(members) or '(none)'}",
+            "metadata": {
+                "group": group,
+                "gid": gid,
+                "members": members,
+            },
+        })
+
+    fields = message.split(":")
+    if len(fields) < 7:
+        raise ValueError(f"unrecognized passwd line: {message[:60]}")
+    username, uid, gid = fields[0], fields[2], fields[3]
+    home, shell = fields[5], fields[6]
+    return _validate_event({
+        "event_id": event_id,
+        "case_id": case_id,
+        "host_id": host_id,
+        "platform": "linux",
+        "event_type": "local_user_account",
+        "timestamp": timestamp,
+        "severity": "low",
+        "source": "local_users",
+        "evidence_reference": f"{source_path}:line-{line_no}",
+        "message": f"Local account '{username}' (uid {uid}, shell {shell})",
+        "metadata": {
+            "username": username,
+            "uid": uid,
+            "gid": gid,
+            "home": home,
+            "shell": shell,
+        },
+    })
+
+
+def _shell_profile_record_to_event(record: dict, case_id: str, host_id: str,
+                                   collected_at: Any, event_id: str) -> dict:
+    """One line from a shell startup file (a persistence spot attackers
+    rely on because it executes on every login)."""
+    message = str(record.get("message") or "").strip()
+    if not message:
+        raise ValueError("empty shell profile line")
+    if message.startswith("#"):
+        raise ValueError("shell profile comment line - skipped")
+    source_path = str(record.get("source") or "shell_profile")
+    line_no = record.get("line_no")
+    return _validate_event({
+        "event_id": event_id,
+        "case_id": case_id,
+        "host_id": host_id,
+        "platform": "linux",
+        "event_type": "shell_profile_entry",
+        "timestamp": _event_timestamp(message, collected_at),
+        "severity": "low",
+        "source": "shell_profiles",
+        "evidence_reference": f"{source_path}:line-{line_no}",
+        "message": message[:200],
+        "metadata": {
+            "profile_file": source_path,
+        },
+    })
+
+
+# ---------------------------------------------------------------------------
 # file / directory drivers
 # ---------------------------------------------------------------------------
 
@@ -573,6 +775,11 @@ _TYPE_DISPATCH = (
     (CRON_TYPES, "cron"),
     (SYSTEMD_TYPES, "systemd"),
     (SSH_TYPES, "ssh"),
+    (PROCESS_TYPES, "processes"),
+    (SUID_TYPES, "suid"),
+    (LD_PRELOAD_TYPES, "ld_preload"),
+    (LOCAL_USER_TYPES, "local_users"),
+    (SHELL_PROFILE_TYPES, "shell_profiles"),
 )
 _RECORD_HANDLERS = {
     "auth": _auth_record_to_event,
@@ -580,6 +787,11 @@ _RECORD_HANDLERS = {
     "cron": _cron_record_to_event,
     "systemd": _systemd_record_to_event,
     "ssh": _ssh_record_to_event,
+    "processes": _process_record_to_event,
+    "suid": _suid_record_to_event,
+    "ld_preload": _ld_preload_record_to_event,
+    "local_users": _local_user_record_to_event,
+    "shell_profiles": _shell_profile_record_to_event,
 }
 
 

@@ -6,12 +6,17 @@ Implements the team guide (Task 01 — Linux Collector):
     - Collect raw evidence from a Linux lab machine, safely and in an
       organized way. No analysis, no verdicts — the parser member and the
       detection rules consume this output later.
-    - Sources (per the guide):
+    - Sources (per the guide, plus the artifact layer):
         * Authentication : /var/log/auth.log  or /var/log/secure
         * System logs    : /var/log/syslog    or /var/log/messages
         * Cron           : /etc/crontab, /etc/cron.d/, user crontabs
         * Systemd        : service names + state + unit file (metadata only)
         * SSH metadata   : sshd_config and authorized_keys (public keys only)
+        * Processes      : /proc snapshot (pid, ppid, user, cmdline)
+        * SUID/SGID      : filesystem scan for privilege binaries
+        * ld.so.preload  : /etc/ld.so.preload (rootkit persistence spot)
+        * Accounts       : /etc/passwd + privileged groups from /etc/group
+        * Shell profiles : /etc/profile, .bashrc/.profile (logon scripts)
     - Read existing files only; a missing source is RECORDED, never fatal.
     - Every record carries: source path + line number; the collection adds
       host_id and a UTC timestamp.
@@ -41,8 +46,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+try:  # Unix-only helpers; the module still imports on Windows (sources
+    # simply report "missing") so the test suite runs on any platform.
+    import grp  # type: ignore
+    import pwd  # type: ignore
+except ImportError:  # pragma: no cover - Windows
+    grp = None  # type: ignore
+    pwd = None  # type: ignore
+
 TOOL_NAME = "linux-collector"
-TOOL_VERSION = "1.0.0"
+TOOL_VERSION = "1.1.0"
 
 # ---------------------------------------------------------------------------
 # Source paths (per the team guide). The collector reads whichever exist.
@@ -56,6 +69,24 @@ SYSTEMD_DIRS = ["/etc/systemd/system", "/usr/lib/systemd/system"]
 SSHD_CONFIG_PATH = "/etc/ssh/sshd_config"
 AUTHORIZED_KEYS_DIRS = ["/root/.ssh", "/home/*/.ssh"]
 AUTHORIZED_KEYS_NAME = "authorized_keys"
+
+# ---------------------------------------------------------------------------
+# Artifact-layer paths (host state snapshots).
+# ---------------------------------------------------------------------------
+
+LD_PRELOAD_PATH = "/etc/ld.so.preload"
+PASSWD_PATH = "/etc/passwd"
+GROUP_PATH = "/etc/group"
+SUID_SCAN_DIRS = ["/bin", "/sbin", "/usr", "/usr/local", "/opt", "/etc",
+                  "/home", "/root", "/tmp", "/var/tmp", "/dev/shm"]
+SHELL_PROFILE_PATHS = ["/etc/profile", "/etc/bash.bashrc",
+                       "/root/.bash_profile", "/root/.bashrc",
+                       "/root/.profile"]
+SHELL_PROFILE_GLOBS = ["/home/*/.bash_profile", "/home/*/.bashrc",
+                       "/home/*/.profile"]
+# Only group memberships of privileged groups are collected — the whole
+# group database is not evidence for this investigation.
+PRIVILEGED_GROUPS = {"root", "sudo", "wheel", "admin"}
 
 # Private-key protection: these file names are never read, and any record
 # containing this marker is dropped by the final safety scan.
@@ -97,11 +128,6 @@ def read_lines_with_numbers(path: str | Path, max_lines: int = 500) -> list[dict
 
 def _safe_read(path: str | Path, max_lines: int) -> tuple[list[dict], str | None]:
     """read_lines_with_numbers but converts errors into a reason string."""
-    # A directory must be rejected before opening it: Linux raises
-    # IsADirectoryError (an OSError) but Windows raises PermissionError,
-    # which would otherwise be misreported as a permission problem.
-    if os.path.isdir(path):
-        return [], "read error: path is a directory, not a file"
     try:
         return read_lines_with_numbers(path, max_lines), None
     except FileNotFoundError:
@@ -365,6 +391,248 @@ def collect_ssh_metadata(host_id: str, collected_at: str, max_lines: int,
 
 
 # ---------------------------------------------------------------------------
+# artifact collectors (host state snapshots)
+# ---------------------------------------------------------------------------
+
+def _owner_names(uid: int | None, gid: int | None) -> tuple[str, str]:
+    """Resolve uid/gid to names when possible (Unix only)."""
+    owner = group = ""
+    if pwd is not None and uid is not None:
+        try:
+            owner = pwd.getpwuid(uid).pw_name
+        except KeyError:
+            owner = str(uid)
+    elif uid is not None:
+        owner = str(uid)
+    if grp is not None and gid is not None:
+        try:
+            group = grp.getgrgid(gid).gr_name
+        except KeyError:
+            group = str(gid)
+    elif gid is not None:
+        group = str(gid)
+    return owner, group
+
+
+def collect_processes(host_id: str, collected_at: str,
+                      max_records: int = 500) -> dict:
+    """Running-process snapshot from /proc (pid, ppid, uid, cmdline).
+
+    Pure reads of /proc/<pid>/{cmdline,stat,status} — nothing is signalled,
+    stopped, or written. Kernel threads have an empty cmdline and are kept
+    as records with a placeholder message so the picture stays complete.
+    """
+    if not os.path.isdir("/proc"):
+        return _make_source_result(
+            "processes", "linux_processes", host_id, collected_at, [], [],
+            "missing", reason="/proc is not available on this host")
+    records: list[dict] = []
+    for name in sorted(os.listdir("/proc"), key=lambda s: (len(s), s)):
+        if len(records) >= max_records:
+            break
+        if not name.isdigit():
+            continue
+        pid = name
+        cmd = ""
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as handle:
+                cmd = handle.read().decode("utf-8", "replace").replace(
+                    "\x00", " ").strip()
+        except OSError:
+            cmd = ""
+        if not cmd:
+            cmd = "(kernel thread or unreadable cmdline)"
+        ppid = ""
+        try:
+            with open(f"/proc/{pid}/stat", "r", encoding="utf-8",
+                      errors="replace") as handle:
+                stat_text = handle.read()
+            # Fields after the comm "(name)" part: state, ppid, ...
+            tail = stat_text[stat_text.rindex(")") + 1:].split()
+            ppid = tail[1] if len(tail) > 1 else ""
+        except (OSError, ValueError):
+            ppid = ""
+        user = ""
+        try:
+            with open(f"/proc/{pid}/status", "r", encoding="utf-8",
+                      errors="replace") as handle:
+                for line in handle:
+                    if line.startswith("Uid:"):
+                        user = line.split()[1]
+                        break
+        except OSError:
+            user = ""
+        records.append({
+            "line_no": len(records) + 1,
+            "source": f"/proc/{pid}/cmdline",
+            "message": cmd,
+            "pid": pid,
+            "ppid": ppid,
+            "user": user,
+        })
+    if not records:
+        return _make_source_result(
+            "processes", "linux_processes", host_id, collected_at, [], [],
+            "missing", reason="no readable /proc process entries")
+    return _make_source_result(
+        "processes", "linux_processes", host_id, collected_at,
+        records, [records[0]["source"]], "collected")
+
+
+def collect_suid_files(host_id: str, collected_at: str,
+                       max_records: int = 500,
+                       scan_dirs: list[str] | None = None) -> dict:
+    """Filesystem scan for SUID/SGID binaries (privilege-escalation artifacts).
+
+    Read-only os.walk over the standard binary + user-writable locations.
+    Unreadable directories are skipped silently; the record cap keeps the
+    scan bounded. Standard system SUID binaries (sudo, passwd, ...) are
+    collected too — the detection rules compare locations, not names.
+    """
+    scan_dirs = scan_dirs if scan_dirs is not None else SUID_SCAN_DIRS
+    records: list[dict] = []
+    scanned = 0
+    for root_dir in scan_dirs:
+        if not os.path.isdir(root_dir):
+            continue
+        for current, _subdirs, files in os.walk(root_dir, followlinks=False):
+            if os.path.islink(current):
+                continue
+            for file_name in files:
+                if len(records) >= max_records or scanned > 20000:
+                    break
+                path = os.path.join(current, file_name)
+                if os.path.islink(path):
+                    continue
+                try:
+                    info = os.stat(path)
+                except OSError:
+                    continue
+                scanned += 1
+                is_suid = bool(info.st_mode & 0o4000)
+                is_sgid = bool(info.st_mode & 0o2000)
+                if not (is_suid or is_sgid):
+                    continue
+                mode = ("suid+sgid" if is_suid and is_sgid
+                        else "suid" if is_suid else "sgid")
+                owner, group = _owner_names(info.st_uid, info.st_gid)
+                records.append({
+                    "line_no": len(records) + 1,
+                    "source": path,
+                    "message": f"{mode}: {owner}:{group}",
+                    "path": path,
+                    "mode": mode,
+                    "owner": owner,
+                    "group": group,
+                })
+            if len(records) >= max_records or scanned > 20000:
+                break
+    if not records:
+        return _make_source_result(
+            "suid_files", "linux_suid_files", host_id, collected_at, [], [],
+            "missing",
+            reason="no SUID/SGID files found or scan directories missing")
+    return _make_source_result(
+        "suid_files", "linux_suid_files", host_id, collected_at,
+        records, [records[0]["source"]], "collected")
+
+
+def collect_ld_preload(host_id: str, collected_at: str,
+                       max_lines: int, path: str | None = None) -> dict:
+    """/etc/ld.so.preload — libraries here load into EVERY binary.
+
+    The file normally does not exist on a clean host, so 'missing' is the
+    expected healthy status; any entry collected is a red flag by design.
+    """
+    path = path if path is not None else LD_PRELOAD_PATH
+    if not os.path.exists(path):
+        return _make_source_result(
+            "ld_preload", "linux_ld_preload", host_id, collected_at, [], [],
+            "missing", reason=f"{path} not present (normal on a clean host)")
+    records, error = _safe_read(path, max_lines)
+    if error:
+        return _make_source_result(
+            "ld_preload", "linux_ld_preload", host_id, collected_at,
+            [], [path], "error", reason=error)
+    status = "collected" if records else "empty"
+    return _make_source_result(
+        "ld_preload", "linux_ld_preload", host_id, collected_at,
+        records, [path], status,
+        reason=None if records else "file exists but is empty")
+
+
+def collect_local_users(host_id: str, collected_at: str, max_lines: int,
+                        passwd_path: str | None = None,
+                        group_path: str | None = None) -> dict:
+    """/etc/passwd accounts + memberships of privileged groups only.
+
+    /etc/group is filtered to PRIVILEGED_GROUPS (root/sudo/wheel/admin) —
+    the full group database is not evidence for this investigation.
+    """
+    passwd_path = passwd_path if passwd_path is not None else PASSWD_PATH
+    group_path = group_path if group_path is not None else GROUP_PATH
+    records: list[dict] = []
+    errors: list[str] = []
+    passwd_records, error = _safe_read(passwd_path, max_lines)
+    records.extend(passwd_records)
+    if error:
+        errors.append(f"{passwd_path}: {error}")
+    group_records, error = _safe_read(group_path, max_lines)
+    for record in group_records:
+        group_name = record.get("message", "").split(":", 1)[0]
+        if group_name in PRIVILEGED_GROUPS:
+            records.append(record)
+    if error:
+        errors.append(f"{group_path}: {error}")
+    if not records and not passwd_records and not group_records:
+        return _make_source_result(
+            "local_users", "linux_local_users", host_id, collected_at, [], [],
+            "missing", reason="; ".join(errors) or "account sources missing")
+    status = "collected" if records else "empty"
+    return _make_source_result(
+        "local_users", "linux_local_users", host_id, collected_at,
+        records, [passwd_path, group_path], status,
+        reason="; ".join(errors) if errors else None)
+
+
+def _shell_profile_paths() -> list[str]:
+    """Existing shell startup files: system-wide + per-user profiles."""
+    paths = [p for p in SHELL_PROFILE_PATHS if os.path.isfile(p)]
+    for pattern in SHELL_PROFILE_GLOBS:
+        for path in sorted(glob.glob(pattern)):
+            if os.path.isfile(path):
+                paths.append(path)
+    return paths
+
+
+def collect_shell_profiles(host_id: str, collected_at: str, max_lines: int,
+                           paths: list[str] | None = None) -> dict:
+    """Shell startup files (.bashrc/.profile/etc) — executed on every login.
+
+    A persistence spot attackers rely on; lines are collected verbatim with
+    line numbers so the parser and rules can classify the content.
+    """
+    paths = paths if paths is not None else _shell_profile_paths()
+    if not paths:
+        return _make_source_result(
+            "shell_profiles", "linux_shell_profiles", host_id, collected_at,
+            [], [], "missing", reason="no shell profile files found")
+    records: list[dict] = []
+    errors: list[str] = []
+    for path in paths:
+        file_records, error = _safe_read(path, max_lines)
+        records.extend(file_records)
+        if error:
+            errors.append(f"{path}: {error}")
+    records, redacted = _redact_private_keys(records)
+    status = "collected" if records else "empty"
+    return _make_source_result(
+        "shell_profiles", "linux_shell_profiles", host_id, collected_at,
+        records, paths, status,
+        reason="; ".join(errors) if errors else None, redacted=redacted)
+
+
+# ---------------------------------------------------------------------------
 # orchestration
 # ---------------------------------------------------------------------------
 
@@ -374,11 +642,19 @@ def run_collection(output_dir: str | Path, host_id: str | None = None,
                    syslog_paths: list[str] | None = None,
                    cron_paths: list[str] | None = None,
                    systemd_dirs: list[str] | None = None,
+                   suid_dirs: list[str] | None = None,
+                   ld_preload_path: str | None = None,
+                   passwd_path: str | None = None,
+                   group_path: str | None = None,
+                   profile_paths: list[str] | None = None,
                    ) -> dict:
     """Run all collectors and write raw JSON files + collection_summary.json.
 
     The *_paths / *_dirs overrides exist for tests and lab runs on custom
-    fixtures; production runs use the default system paths.
+    fixtures; production runs use the default system paths. The artifact
+    sources (processes, suid_files, ld_preload, local_users, shell_profiles)
+    report "missing" on hosts that do not provide them (e.g. Windows) —
+    nothing is fabricated.
 
     Returns the summary dict. Output folder is created if needed; real logs
     stay LOCAL (output/ is gitignored — never push them to GitHub).
@@ -396,6 +672,15 @@ def run_collection(output_dir: str | Path, host_id: str | None = None,
                         directories=systemd_dirs),
         collect_ssh_metadata(host_id, collected_at, max_lines,
                              include=include_ssh),
+        collect_processes(host_id, collected_at, max_records=max_lines),
+        collect_suid_files(host_id, collected_at, max_records=max_lines,
+                           scan_dirs=suid_dirs),
+        collect_ld_preload(host_id, collected_at, max_lines,
+                           path=ld_preload_path),
+        collect_local_users(host_id, collected_at, max_lines,
+                            passwd_path=passwd_path, group_path=group_path),
+        collect_shell_profiles(host_id, collected_at, max_lines,
+                               paths=profile_paths),
     ]
 
     summary: dict[str, Any] = {
@@ -414,6 +699,11 @@ def run_collection(output_dir: str | Path, host_id: str | None = None,
         "cron": "cron",
         "systemd_services": "systemd_services",
         "ssh_metadata": "ssh_metadata",
+        "processes": "processes",
+        "suid_files": "suid_files",
+        "ld_preload": "ld_preload",
+        "local_users": "local_users",
+        "shell_profiles": "shell_profiles",
     }
     for result in results:
         name = result["source_name"]

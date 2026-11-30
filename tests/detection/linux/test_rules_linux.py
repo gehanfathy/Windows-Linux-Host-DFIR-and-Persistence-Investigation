@@ -61,10 +61,26 @@ def _make_cron_job(command: str, cron_file: str = "/etc/cron.d/test") -> dict:
 
 def test_sample_produces_expected_findings(detection):
     findings, iocs = detection
-    # 1 brute force + 2 success-after-fails + 2 cron persistence = 5
-    assert len(findings) == 5
-    # 1 ip + 2 usernames + 2 file paths = 5
-    assert len(iocs) == 5
+    # Log rules:   1 brute force + 2 success-after-fails + 2 cron = 5
+    # Artifacts:   1 suid + 1 ld_preload + 1 shell profile + 1 uid-0 = 4
+    assert len(findings) == 9
+    # 1 ip + 2 usernames + 2 file paths + 4 artifact file paths/usernames = 9
+    assert len(iocs) == 9
+
+
+def test_artifact_rules_fire_on_samples(detection):
+    findings, _ = detection
+    suid = [f for f in findings if f["rule_id"] == "LINUX-PERS-003"]
+    assert len(suid) == 1 and suid[0]["severity"] == "high"
+    assert suid[0]["mitre_technique"] == "T1548.001"
+    preload = [f for f in findings if f["rule_id"] == "LINUX-PERS-004"]
+    assert len(preload) == 1 and preload[0]["severity"] == "high"
+    assert preload[0]["mitre_technique"] == "T1574.006"
+    profile = [f for f in findings if f["rule_id"] == "LINUX-PERS-005"]
+    assert len(profile) == 1 and profile[0]["severity"] == "high"
+    uid0 = [f for f in findings if f["rule_id"] == "LINUX-USER-001"]
+    assert len(uid0) == 1 and uid0[0]["severity"] == "high"
+    assert uid0[0]["mitre_technique"] == "T1078.003"
 
 
 def test_all_findings_are_unverified_linux(detection):

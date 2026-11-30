@@ -20,6 +20,11 @@ it only reads files and runs read-only `systemctl` queries.
 | Cron | `cron.json` | `/etc/crontab`, `/etc/cron.d/*`, user crontabs (if readable) |
 | Systemd services | `systemd_services.json` | service names + state (`systemctl`, fallback: unit-file scan) |
 | SSH metadata | `ssh_metadata.json` | `/etc/ssh/sshd_config` + `authorized_keys` (public keys only) |
+| Process snapshot | `processes.json` | `/proc` read-only snapshot: pid, ppid, uid, cmdline |
+| SUID/SGID scan | `suid_files.json` | SUID/SGID binaries from a read-only filesystem scan (path, mode, owner) |
+| ld.so.preload | `ld_preload.json` | `/etc/ld.so.preload` lines — "missing" on a clean host, entries are a red flag |
+| Accounts | `local_users.json` | `/etc/passwd` accounts + privileged-group members from `/etc/group` (root/sudo/wheel/admin only) |
+| Shell profiles | `shell_profiles.json` | `/etc/profile`, `.bashrc`/`.profile` lines (logon-script persistence spot) |
 | Collection audit | `collection_summary.json` | which sources succeeded / were empty / missing / errored, with reasons |
 
 Every record carries: `line_no`, `source`, `message`. Every file carries

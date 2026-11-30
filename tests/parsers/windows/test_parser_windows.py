@@ -21,6 +21,9 @@ ALLOWED_EVENT_TYPES = {
     "persistence_detected", "process_execution", "network_connection",
     "file_modified", "service_created", "scheduled_task_created",
     "cron_modified", "ssh_key_modified", "audit_log_cleared",
+    # artifact-layer snapshot event types (host state, not time-ordered logs)
+    "local_user_account", "admin_group_member", "prefetch_entry",
+    "process_running", "startup_folder_entry", "wmi_subscription",
 }
 
 
@@ -31,8 +34,10 @@ def parsed():
 
 def test_sample_directory_produces_all_events(parsed):
     events, warnings = parsed
-    # 11 security events + 3 tasks + 3 services + 3 run keys = 20
-    assert len(events) == 20
+    # Log sources: 11 security events + 3 tasks + 3 services + 3 run keys = 20
+    # Artifacts:   4 local users + 3 admin-group members + 3 prefetch
+    #              + 3 processes + 2 startup folder + 1 WMI subscription = 16
+    assert len(events) == 36
     assert warnings == []
 
 
@@ -54,7 +59,7 @@ def test_event_ids_are_sequential_and_unique(parsed):
     ids = [event["event_id"] for event in events]
     assert len(set(ids)) == len(ids)
     assert ids[0] == "evt-win-000001"
-    assert ids[-1] == "evt-win-000020"
+    assert ids[-1] == "evt-win-000036"
 
 
 def test_event_type_mapping(parsed):

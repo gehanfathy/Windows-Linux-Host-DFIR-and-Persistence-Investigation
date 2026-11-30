@@ -19,6 +19,11 @@ The collector **never modifies the system**: it only reads.
 | Scheduled Tasks | `scheduled_tasks.json` | Task name, path, author, state, run-as user, action executable + arguments |
 | Services | `services.json` | Service name, display name, status, start type, account, binary path |
 | Registry Run Keys | `registry_runkeys.json` | `HKLM` / `HKCU` `...\CurrentVersion\Run` value names and commands (read only) |
+| Startup Folders | `startup_folder.json` | Entries in every user's Startup folder + the AllUsers one (name, path, last write) |
+| Running Processes | `processes.json` | Live process snapshot: pid, ppid, name, executable path, command line (`Win32_Process`) |
+| WMI Subscriptions | `wmi_subscriptions.json` | `root\subscription` filter -> consumer bindings incl. `CommandLineEventConsumer` commands |
+| Prefetch Traces | `prefetch.json` | `C:\Windows\Prefetch\*.pf` file names + timestamps (metadata only) |
+| Local Users / Admins | `local_users.json` | `Win32_UserAccount` entries + members of the local `Administrators` group |
 | Collection audit | `collection_summary.json` | Which sources succeeded / were empty / errored, with reasons |
 
 ## Usage

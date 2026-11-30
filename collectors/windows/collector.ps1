@@ -7,11 +7,20 @@
     Collects the following evidence from the LOCAL machine only, and writes
     JSON output files into -OutputDir (default: .\output\windows):
 
+    --- Event logs ---------------------------------------------------------
       1. Security events 4624 / 4625 / 4720 / 4732 / 1102  -> security_events.jsonl
+    --- Configuration artifacts --------------------------------------------
       2. Scheduled tasks (name, author, action, run-as)    -> scheduled_tasks.json
       3. Services (name, status, start type, binary path)  -> services.json
       4. Registry Run keys (HKLM + HKCU, read only)        -> registry_runkeys.json
-      5. A collection summary / audit of what was gathered -> collection_summary.json
+      5. Startup folder entries (all users + AllUsers)     -> startup_folder.json
+    --- Host-state artifacts ------------------------------------------------
+      6. Running processes (pid, ppid, path, cmdline)      -> processes.json
+      7. WMI event subscriptions (filter/consumer binding) -> wmi_subscriptions.json
+      8. Prefetch traces (file names + timestamps)         -> prefetch.json
+      9. Local users + Administrators group members        -> local_users.json
+    --- Audit ---------------------------------------------------------------
+     10. A collection summary / audit of what was gathered -> collection_summary.json
 
     SAFETY RULES (per team guide 03):
       - READ-ONLY: uses Get-* cmdlets only. Never clears logs, never edits
@@ -277,7 +286,253 @@ catch {
 }
 
 # ============================================================
-# 5) Collection summary (audit of the collection itself)
+# 5) Startup Folders (all users + AllUsers, read only)
+# ============================================================
+$sourceName = "Startup Folders"
+try {
+    $startupItems = @()
+    $folders = @(
+        @{ user = "AllUsers"; folder = "C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Startup" }
+    )
+    Get-ChildItem "C:\Users" -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+        $folders += @{
+            user   = $_.Name
+            folder = Join-Path $_.FullName "AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup"
+        }
+    }
+
+    foreach ($entry in $folders) {
+        if (Test-Path $entry.folder) {
+            Get-ChildItem $entry.folder -File -ErrorAction SilentlyContinue | ForEach-Object {
+                $startupItems += [ordered]@{
+                    user       = $entry.user
+                    folder     = $entry.folder
+                    name       = $_.Name
+                    full_path  = $_.FullName
+                    last_write = Get-UtcIso $_.LastWriteTime
+                }
+            }
+        }
+    }
+
+    $doc = [ordered]@{
+        collection_type = "windows_startup_folder"
+        host_id         = $ComputerName
+        collected_at    = $CollectedAt
+        items           = @($startupItems)
+    }
+    $path = Join-Path $OutputDir "startup_folder.json"
+    $doc | ConvertTo-Json -Depth 5 | Set-Content -Path $path -Encoding UTF8
+
+    $summary.sources += [ordered]@{
+        name   = $sourceName
+        status = "collected"
+        count  = @($startupItems).Count
+        output = (Resolve-Path $path).Path
+    }
+}
+catch {
+    $summary.sources += [ordered]@{
+        name   = $sourceName
+        status = "error"
+        error  = $_.Exception.Message
+    }
+}
+
+# ============================================================
+# 6) Running Processes (read only)
+# ============================================================
+$sourceName = "Running Processes"
+try {
+    $processes = Get-CimInstance -ClassName Win32_Process -ErrorAction Stop |
+        ForEach-Object {
+            [ordered]@{
+                pid             = $_.ProcessId
+                ppid            = $_.ParentProcessId
+                name            = $_.Name
+                executable_path = [string]$_.ExecutablePath
+                command_line    = [string]$_.CommandLine
+            }
+        }
+
+    $doc = [ordered]@{
+        collection_type = "windows_processes"
+        host_id         = $ComputerName
+        collected_at    = $CollectedAt
+        items           = @($processes)
+    }
+    $path = Join-Path $OutputDir "processes.json"
+    $doc | ConvertTo-Json -Depth 5 | Set-Content -Path $path -Encoding UTF8
+
+    $summary.sources += [ordered]@{
+        name   = $sourceName
+        status = "collected"
+        count  = @($processes).Count
+        output = (Resolve-Path $path).Path
+    }
+}
+catch {
+    $summary.sources += [ordered]@{
+        name   = $sourceName
+        status = "error"
+        error  = $_.Exception.Message
+    }
+}
+
+# ============================================================
+# 7) WMI Event Subscriptions (root\subscription, read only)
+# ============================================================
+$sourceName = "WMI Event Subscriptions"
+try {
+    $filters = @{}
+    Get-CimInstance -Namespace root\subscription -ClassName __EventFilter `
+        -ErrorAction Stop | ForEach-Object { $filters[$_.__RELPATH] = $_ }
+
+    $consumers = @{}
+    Get-CimInstance -Namespace root\subscription -ClassName __EventConsumer `
+        -ErrorAction Stop | ForEach-Object { $consumers[$_.__RELPATH] = $_ }
+
+    $subscriptions = @()
+    Get-CimInstance -Namespace root\subscription -ClassName __FilterToConsumerBinding `
+        -ErrorAction Stop | ForEach-Object {
+        $filter = $null
+        if ($filters.ContainsKey($_.Filter)) { $filter = $filters[$_.Filter] }
+        $consumer = $null
+        if ($consumers.ContainsKey($_.Consumer)) { $consumer = $consumers[$_.Consumer] }
+
+        $consumerCommand = ""
+        if ($consumer -and $consumer.CimClass.CimClassName -eq "CommandLineEventConsumer") {
+            $consumerCommand = [string]$consumer.CommandLine
+        }
+
+        $subscriptions += [ordered]@{
+            filter_name      = if ($filter) { $filter.Name } else { "" }
+            filter_query     = if ($filter) { [string]$filter.Query } else { "" }
+            consumer_name    = if ($consumer) { $consumer.Name } else { "" }
+            consumer_type    = if ($consumer) { $consumer.CimClass.CimClassName } else { "" }
+            consumer_command = $consumerCommand
+        }
+    }
+
+    $doc = [ordered]@{
+        collection_type = "windows_wmi_subscriptions"
+        host_id         = $ComputerName
+        collected_at    = $CollectedAt
+        items           = @($subscriptions)
+    }
+    $path = Join-Path $OutputDir "wmi_subscriptions.json"
+    $doc | ConvertTo-Json -Depth 5 | Set-Content -Path $path -Encoding UTF8
+
+    $summary.sources += [ordered]@{
+        name   = $sourceName
+        status = "collected"
+        count  = @($subscriptions).Count
+        output = (Resolve-Path $path).Path
+    }
+}
+catch {
+    $summary.sources += [ordered]@{
+        name   = $sourceName
+        status = "error"
+        error  = $_.Exception.Message
+    }
+}
+
+# ============================================================
+# 8) Prefetch traces (metadata only, read only)
+# ============================================================
+$sourceName = "Prefetch Traces"
+try {
+    $prefetchItems = @()
+    if (Test-Path "C:\Windows\Prefetch") {
+        Get-ChildItem "C:\Windows\Prefetch" -Filter "*.pf" -File `
+            -ErrorAction SilentlyContinue | ForEach-Object {
+            $prefetchItems += [ordered]@{
+                name       = $_.Name
+                full_path  = $_.FullName
+                last_write = Get-UtcIso $_.LastWriteTime
+            }
+        }
+    }
+
+    $doc = [ordered]@{
+        collection_type = "windows_prefetch"
+        host_id         = $ComputerName
+        collected_at    = $CollectedAt
+        items           = @($prefetchItems)
+    }
+    $path = Join-Path $OutputDir "prefetch.json"
+    $doc | ConvertTo-Json -Depth 5 | Set-Content -Path $path -Encoding UTF8
+
+    $summary.sources += [ordered]@{
+        name   = $sourceName
+        status = "collected"
+        count  = @($prefetchItems).Count
+        output = (Resolve-Path $path).Path
+    }
+}
+catch {
+    $summary.sources += [ordered]@{
+        name   = $sourceName
+        status = "error"
+        error  = $_.Exception.Message
+    }
+}
+
+# ============================================================
+# 9) Local Users + Administrators Group Members (read only)
+# ============================================================
+$sourceName = "Local Users and Administrators"
+try {
+    $userItems = @()
+    Get-CimInstance -ClassName Win32_UserAccount -ErrorAction Stop | ForEach-Object {
+        $userItems += [ordered]@{
+            kind          = "user"
+            name          = $_.Name
+            full_name     = $_.FullName
+            sid           = $_.SID
+            disabled      = [bool]$_.Disabled
+            local_account = [bool]$_.LocalAccount
+        }
+    }
+
+    Get-LocalGroupMember -Group "Administrators" -ErrorAction SilentlyContinue |
+        ForEach-Object {
+        $userItems += [ordered]@{
+            kind         = "admin_member"
+            member       = [string]$_.Name
+            group        = "Administrators"
+            sid          = [string]$_.SID
+            source_type  = [string]$_.ObjectClass
+        }
+    }
+
+    $doc = [ordered]@{
+        collection_type = "windows_local_users"
+        host_id         = $ComputerName
+        collected_at    = $CollectedAt
+        items           = @($userItems)
+    }
+    $path = Join-Path $OutputDir "local_users.json"
+    $doc | ConvertTo-Json -Depth 5 | Set-Content -Path $path -Encoding UTF8
+
+    $summary.sources += [ordered]@{
+        name   = $sourceName
+        status = "collected"
+        count  = @($userItems).Count
+        output = (Resolve-Path $path).Path
+    }
+}
+catch {
+    $summary.sources += [ordered]@{
+        name   = $sourceName
+        status = "error"
+        error  = $_.Exception.Message
+    }
+}
+
+# ============================================================
+# 10) Collection summary (audit of the collection itself)
 # ============================================================
 $summaryPath = Join-Path $OutputDir "collection_summary.json"
 $summary | ConvertTo-Json -Depth 5 | Set-Content -Path $summaryPath -Encoding UTF8

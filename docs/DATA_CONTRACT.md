@@ -86,6 +86,34 @@ audit_log_cleared
 
 New event types must be documented before implementation.
 
+### Windows artifact event types
+
+The Windows artifact layer (host state snapshots collected by
+`collectors/windows/collector.ps1`) adds these documented event types:
+
+```text
+startup_folder_entry   # file in a user's / AllUsers Startup folder
+process_running        # live process snapshot (pid, ppid, path, cmdline)
+wmi_subscription       # root\subscription filter -> consumer binding
+prefetch_entry         # .pf trace name + timestamps (metadata only)
+local_user_account     # Win32_UserAccount snapshot entry
+admin_group_member     # member of the local Administrators group
+```
+
+### Linux artifact event types
+
+The Linux artifact layer (host state snapshots collected by
+`collectors/linux/collector.py`) adds these documented event types:
+
+```text
+process_running        # /proc snapshot (pid, ppid, user, cmdline)
+suid_file              # SUID/SGID binary found by the filesystem scan
+ld_preload_entry       # /etc/ld.so.preload line (red flag when non-empty)
+local_user_account     # /etc/passwd account line
+group_membership       # privileged group line from /etc/group
+shell_profile_entry    # shell startup file line (logon-script spot)
+```
+
 `audit_log_cleared` maps to Windows Security event 1102 (The audit log
 was cleared) and to equivalent Linux log-rotation tampering events
 (for example `sudo journalctl --vacuum`).
@@ -276,6 +304,11 @@ also accepts the alias spellings produced by the original collector delivery
 | Scheduled tasks | `windows_scheduled_tasks` | `windows_scheduled_task` |
 | Services | `windows_services` | `windows_service` |
 | Registry Run keys | `windows_registry_runkeys` | `windows_registry_run`, `windows_registry_run_key` |
+| Startup folders | `windows_startup_folder` | — |
+| Running processes | `windows_processes` | — |
+| WMI subscriptions | `windows_wmi_subscriptions` | — |
+| Prefetch traces | `windows_prefetch` | — |
+| Local users + admins | `windows_local_users` | `kind` field discriminates `user` / `admin_member` |
 | PowerShell Operational | — | `windows_powershell_event` (metadata-only, skipped) |
 | Sysmon | — | `windows_sysmon_event` (metadata-only, skipped) |
 
@@ -288,6 +321,11 @@ also accepts the alias spellings produced by the original collector delivery
 | Cron files | `linux_cron` | — |
 | Systemd services | `linux_systemd_services` | `linux_systemd` |
 | SSH metadata | `linux_ssh_metadata` | `linux_ssh` |
+| Process snapshot | `linux_processes` | — |
+| SUID/SGID scan | `linux_suid_files` | — |
+| ld.so.preload | `linux_ld_preload` | — |
+| Accounts + groups | `linux_local_users` | — |
+| Shell profiles | `linux_shell_profiles` | — |
 
 The Linux collector also writes `collection_summary.json`; the parser
 skips it (it is an audit record, not evidence). Source files with a

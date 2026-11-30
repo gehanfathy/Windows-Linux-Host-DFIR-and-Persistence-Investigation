@@ -407,12 +407,13 @@ def _detect_suspicious_startup_entries(events: list[dict], emitter: _Emitter) ->
                 f"Startup folder entry '{name}' for user '{user}' resolves "
                 f"to '{full_path}'. Startup folder items execute at every "
                 f"logon, and a target in a user-writable location is a "
-                f"known autostart persistence pattern (MITRE T1547.007). "
-                f"Requires analyst review."),
+                f"known autostart persistence pattern (MITRE T1547.001, "
+                f"Registry Run Keys / Startup Folder). Requires analyst "
+                f"review."),
             severity="high",
             rule_id="WIN-PERS-004",
             evidence_reference=event["evidence_reference"],
-            mitre_technique="T1547.007",
+            mitre_technique="T1547.001",
         )
         emitter.add_ioc(
             case_id=event["case_id"],

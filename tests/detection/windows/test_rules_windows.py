@@ -57,11 +57,12 @@ def _make_task_event(name, execute, record=1):
     }
 
 
-def test_sample_produces_all_five_rules(sample_events):
+def test_sample_produces_all_eight_rules(sample_events):
     findings, _ = rules.run_detection(sample_events)
     rule_ids = {f["rule_id"] for f in findings}
     assert {"WIN-AUTH-001", "WIN-AUTH-002",
-            "WIN-PERS-001", "WIN-PERS-002", "WIN-PERS-003"} <= rule_ids
+            "WIN-PERS-001", "WIN-PERS-002", "WIN-PERS-003",
+            "WIN-PERS-004", "WIN-PERS-005", "WIN-EXEC-001"} <= rule_ids
 
 
 def test_findings_are_unverified_with_evidence(sample_events):

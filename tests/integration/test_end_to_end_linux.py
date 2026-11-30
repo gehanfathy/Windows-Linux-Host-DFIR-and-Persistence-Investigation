@@ -14,13 +14,13 @@ def test_linux_end_to_end_pipeline(tmp_path):
     events, warnings = parse_directory(
         RE / "sample_data" / "linux", case_id="case-000002")
 
-    assert len(events) == 30
+    assert len(events) == 45
     assert len(warnings) == 1  # cron header comment
     assert all(e["platform"] == "linux" for e in events)
 
     findings, iocs = rules.run_detection(events, case_id="case-000002")
-    assert len(findings) == 5
-    assert len(iocs) == 5
+    assert len(findings) == 9
+    assert len(iocs) == 9
     assert all(f["case_id"] == "case-000002" for f in findings)
     assert all(f["status"] == "unverified" for f in findings)
 
@@ -40,10 +40,10 @@ def test_linux_end_to_end_pipeline(tmp_path):
         for line in events_path.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
-    assert len(reloaded) == 30
+    assert len(reloaded) == 45
     assert reloaded[0]["event_id"] == "evt-lin-000001"
-    assert reloaded[-1]["event_id"] == "evt-lin-000030"
+    assert reloaded[-1]["event_id"] == "evt-lin-000045"
 
     reloaded_findings = json.loads(
         (tmp_path / "findings.json").read_text(encoding="utf-8"))
-    assert len(reloaded_findings) == 5
+    assert len(reloaded_findings) == 9

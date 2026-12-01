@@ -15,7 +15,7 @@ Every event from Windows or Linux must follow this structure:
 
 ```json
 {
-  "event_id": "evt-000001",
+  "event_id": "evt-win-20261201T103000123456-000001",
   "case_id": "case-000001",
   "host_id": "WIN-LAB-01",
   "platform": "windows",
@@ -37,7 +37,7 @@ Every event from Windows or Linux must follow this structure:
 
 | Field | Type | Description |
 |---|---|---|
-| `event_id` | string | Unique event identifier |
+| `event_id` | string | Unique event identifier — embeds a per-run UTC stamp so repeated pushes never collide |
 | `case_id` | string | Investigation case identifier |
 | `host_id` | string | Source host identifier |
 | `platform` | string | `windows` or `linux` |
@@ -160,7 +160,7 @@ Detection rules must produce findings using this structure:
 
 ```json
 {
-  "finding_id": "finding-000001",
+  "finding_id": "finding-20261201T103000123456-000001",
   "case_id": "case-000001",
   "host_id": "LINUX-LAB-01",
   "platform": "linux",
@@ -178,7 +178,7 @@ Detection rules must produce findings using this structure:
 
 | Field | Type | Description |
 |---|---|---|
-| `finding_id` | string | Unique finding identifier |
+| `finding_id` | string | Unique finding identifier — embeds a per-run UTC stamp so repeated pushes never collide |
 | `case_id` | string | Related investigation case |
 | `host_id` | string | Host where the finding was detected |
 | `platform` | string | `windows` or `linux` |
@@ -215,7 +215,7 @@ Every IOC must follow this structure:
 
 ```json
 {
-  "ioc_id": "ioc-000001",
+  "ioc_id": "ioc-20261201T103000123456-000001",
   "case_id": "case-000001",
   "host_id": "WIN-LAB-01",
   "ioc_type": "ip_address",

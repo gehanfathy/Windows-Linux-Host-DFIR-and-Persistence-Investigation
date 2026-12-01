@@ -58,8 +58,10 @@ def test_event_ids_are_sequential_and_unique(parsed):
     events, _ = parsed
     ids = [event["event_id"] for event in events]
     assert len(set(ids)) == len(ids)
-    assert ids[0] == "evt-win-000001"
-    assert ids[-1] == "evt-win-000036"
+    # ids embed a per-run UTC stamp after the prefix, e.g.
+    # evt-win-20261201T103000123456-000001 — check prefix + sequence.
+    assert ids[0].startswith("evt-win-") and ids[0].endswith("-000001")
+    assert ids[-1].endswith("-000036")
 
 
 def test_event_type_mapping(parsed):

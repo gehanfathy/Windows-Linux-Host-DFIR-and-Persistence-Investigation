@@ -41,6 +41,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+# Unique per-run stamp embedded in every event id: pushing the same demo
+# twice never collides with records already stored in the database.
+_RUN_STAMP = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
@@ -545,23 +549,23 @@ def _normalize_record(location: str, ctype: str, raw: dict,
             raise ValueError(str(raw.get("__error__") or "unparsable record"))
         host_id = str(raw.get("host_id") or default_host or "").strip()
         if ctype == "windows_security_event":
-            event = _security_event_to_event(raw, case_id, f"evt-win-{counter:06d}")
+            event = _security_event_to_event(raw, case_id, f"evt-win-{_RUN_STAMP}-{counter:06d}")
         elif ctype in TASK_TYPES:
-            event = _task_item_to_event(raw, case_id, host_id, f"evt-win-{counter:06d}")
+            event = _task_item_to_event(raw, case_id, host_id, f"evt-win-{_RUN_STAMP}-{counter:06d}")
         elif ctype in SERVICE_TYPES:
-            event = _service_item_to_event(raw, case_id, host_id, f"evt-win-{counter:06d}")
+            event = _service_item_to_event(raw, case_id, host_id, f"evt-win-{_RUN_STAMP}-{counter:06d}")
         elif ctype in RUNKEY_TYPES:
-            event = _runkey_item_to_event(raw, case_id, host_id, f"evt-win-{counter:06d}")
+            event = _runkey_item_to_event(raw, case_id, host_id, f"evt-win-{_RUN_STAMP}-{counter:06d}")
         elif ctype in STARTUP_TYPES:
-            event = _startup_item_to_event(raw, case_id, host_id, f"evt-win-{counter:06d}")
+            event = _startup_item_to_event(raw, case_id, host_id, f"evt-win-{_RUN_STAMP}-{counter:06d}")
         elif ctype in PROCESS_TYPES:
-            event = _process_item_to_event(raw, case_id, host_id, f"evt-win-{counter:06d}")
+            event = _process_item_to_event(raw, case_id, host_id, f"evt-win-{_RUN_STAMP}-{counter:06d}")
         elif ctype in WMI_TYPES:
-            event = _wmi_item_to_event(raw, case_id, host_id, f"evt-win-{counter:06d}")
+            event = _wmi_item_to_event(raw, case_id, host_id, f"evt-win-{_RUN_STAMP}-{counter:06d}")
         elif ctype in PREFETCH_TYPES:
-            event = _prefetch_item_to_event(raw, case_id, host_id, f"evt-win-{counter:06d}")
+            event = _prefetch_item_to_event(raw, case_id, host_id, f"evt-win-{_RUN_STAMP}-{counter:06d}")
         elif ctype in LOCAL_USER_TYPES:
-            event = _local_user_item_to_event(raw, case_id, host_id, f"evt-win-{counter:06d}")
+            event = _local_user_item_to_event(raw, case_id, host_id, f"evt-win-{_RUN_STAMP}-{counter:06d}")
         elif ctype in METADATA_ONLY_TYPES:
             raise ValueError(
                 f"metadata-only record ({ctype}: no event data collected) - skipped"
@@ -629,7 +633,7 @@ def parse_directory(directory: str | Path, case_id: str = "case-000001"
         counter += len(file_events) + 1
     # Renumber sequentially (counters above may leave gaps after skips)
     for index, event in enumerate(events, start=1):
-        event["event_id"] = f"evt-win-{index:06d}"
+        event["event_id"] = f"evt-win-{_RUN_STAMP}-{index:06d}"
     return events, warnings
 
 

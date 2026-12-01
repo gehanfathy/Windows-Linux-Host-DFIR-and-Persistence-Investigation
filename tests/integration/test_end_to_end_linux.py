@@ -41,8 +41,10 @@ def test_linux_end_to_end_pipeline(tmp_path):
         if line.strip()
     ]
     assert len(reloaded) == 45
-    assert reloaded[0]["event_id"] == "evt-lin-000001"
-    assert reloaded[-1]["event_id"] == "evt-lin-000045"
+    # ids embed a per-run UTC stamp: check prefix and sequence position.
+    assert reloaded[0]["event_id"].startswith("evt-lin-")
+    assert reloaded[0]["event_id"].endswith("-000001")
+    assert reloaded[-1]["event_id"].endswith("-000045")
 
     reloaded_findings = json.loads(
         (tmp_path / "findings.json").read_text(encoding="utf-8"))

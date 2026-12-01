@@ -22,8 +22,13 @@ Usage:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
+
+# Unique per-run stamp embedded in finding/ioc ids: every run gets its own
+# UTC timestamp prefix, so pushing the same demo twice never collides with
+# records already stored in the database (UNIQUE constraint on ids).
+_RUN_STAMP = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
 
 # Paths that regular users can write to — anything executing from here
 # that claims to be system software is suspicious (MITRE ATT&CK defense
@@ -85,7 +90,7 @@ class _Emitter:
                     extra_evidence: list[str] | None = None) -> None:
         self._finding_no += 1
         self.findings.append({
-            "finding_id": f"finding-{self._finding_no:06d}",
+            "finding_id": f"finding-{_RUN_STAMP}-{self._finding_no:06d}",
             "case_id": case_id,
             "host_id": host_id,
             "platform": "windows",
@@ -108,7 +113,7 @@ class _Emitter:
         self._seen_iocs.add(key)
         self._ioc_no += 1
         self.iocs.append({
-            "ioc_id": f"ioc-{self._ioc_no:06d}",
+            "ioc_id": f"ioc-{_RUN_STAMP}-{self._ioc_no:06d}",
             "case_id": case_id,
             "host_id": host_id,
             "ioc_type": ioc_type,

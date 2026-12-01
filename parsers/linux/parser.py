@@ -52,6 +52,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+# Unique per-run stamp embedded in every event id: pushing the same demo
+# twice never collides with records already stored in the database.
+_RUN_STAMP = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
@@ -806,7 +810,7 @@ def _normalize_record(location: str, kind: str, raw: dict,
             raise ValueError("missing host_id in collector file")
         handler = _RECORD_HANDLERS[kind]
         event = handler(raw, case_id, host_id, collected_at,
-                        f"evt-lin-{counter:06d}")
+                        f"evt-lin-{_RUN_STAMP}-{counter:06d}")
         return event, None
     except (ValueError, TypeError) as exc:
         return None, f"{location}: {exc}"
@@ -907,7 +911,7 @@ def parse_directory(directory: str | Path, case_id: str = "case-000001"
         counter += len(file_events) + 1
     # Renumber sequentially (counters above may leave gaps after skips)
     for index, event in enumerate(events, start=1):
-        event["event_id"] = f"evt-lin-{index:06d}"
+        event["event_id"] = f"evt-lin-{_RUN_STAMP}-{index:06d}"
     return events, warnings
 
 

@@ -133,7 +133,10 @@ def _safe_read(path: str | Path, max_lines: int) -> tuple[list[dict], str | None
     except FileNotFoundError:
         return [], "file not found"
     except PermissionError:
-        return [], "permission denied (need root or file owner)"
+        # On Windows opening a folder raises PermissionError (not
+        # IsADirectoryError), so keep the shared "read error" prefix the
+        # tests rely on, plus the informative reason.
+        return [], "read error: permission denied (need root or file owner)"
     except OSError as exc:
         return [], f"read error: {exc}"
 
